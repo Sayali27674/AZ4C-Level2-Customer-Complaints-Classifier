@@ -9,8 +9,10 @@ from dashboard_data import (
     dashboard_metrics,
     filter_review_frame,
     labelled_review_records,
+    load_customer_reviews,
     monday_week_starts,
     prepare_review_frame,
+    save_customer_review,
 )
 from reviews import explore_complaint_patterns, top_complaint_priorities, weekly_report
 
@@ -150,3 +152,53 @@ def test_original_label_records_integrate_with_existing_report_apis():
     patterns = explore_complaint_patterns(records, "late_delivery")
     assert patterns["total_review_count"] == 1
     assert patterns["eligible_review_count"] == 1
+
+
+def test_customer_reviews_save_separately_and_keep_model_provenance(tmp_path):
+    customer_file = tmp_path / "customer_reviews.csv"
+    review_id = save_customer_review(
+        "  The app crashed during payment  ",
+        "app_issue",
+        "negative",
+        path=customer_file,
+        review_date=date(2026, 12, 8),
+    )
+
+    saved = load_customer_reviews(customer_file)
+    assert len(saved) == 1
+    assert saved[0] == {
+        "review_id": review_id,
+        "date": "2026-12-08",
+        "text": "The app crashed during payment",
+        "theme": "app_issue",
+        "sentiment": "negative",
+        "label_source": "Model prediction",
+    }
+    second_id = save_customer_review(
+        "The delivery was late",
+        "late_delivery",
+        "negative",
+        path=customer_file,
+        review_date=date(2026, 12, 8),
+    )
+    assert second_id != review_id
+    assert len(load_customer_reviews(customer_file)) == 2
+
+    frame = prepare_review_frame(_reviews()[:1] + saved)
+    assert frame.loc[1, "theme"] == "app_issue"
+    assert frame.loc[1, "sentiment"] == "negative"
+    assert frame.loc[1, "label_source"] == "Model prediction"
+    assert not frame.loc[1, "is_original_labelled"]
+    assert dashboard_metrics(frame)["labelled_reviews"] == 1
+
+
+def test_customer_review_save_validates_text_and_labels(tmp_path):
+    customer_file = tmp_path / "customer_reviews.csv"
+
+    with pytest.raises(ValueError, match="text cannot be empty"):
+        save_customer_review("", "app_issue", "negative", path=customer_file)
+    with pytest.raises(ValueError, match="theme must be"):
+        save_customer_review("Review", "invalid", "negative", path=customer_file)
+    with pytest.raises(ValueError, match="sentiment must be"):
+        save_customer_review("Review", "app_issue", "mixed", path=customer_file)
+    assert not customer_file.exists()

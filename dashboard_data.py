@@ -1,11 +1,81 @@
 """Pandas helpers for the ReviewPulse dashboard."""
 from __future__ import annotations
 
+import csv
 from datetime import date, timedelta
+from pathlib import Path
+from uuid import uuid4
 
 import pandas as pd
 
 from reviews import SENTIMENTS, THEMES
+
+CUSTOMER_REVIEW_PATH = Path(__file__).resolve().parent / "data" / "customer_reviews.csv"
+CUSTOMER_REVIEW_FIELDS = (
+    "review_id",
+    "date",
+    "text",
+    "theme",
+    "sentiment",
+    "label_source",
+)
+
+
+def load_customer_reviews(path: str | Path = CUSTOMER_REVIEW_PATH) -> list[dict]:
+    """Load reviews submitted through the dashboard, if the file exists."""
+    customer_path = Path(path)
+    if not customer_path.exists():
+        return []
+    with customer_path.open(newline="", encoding="utf-8") as file:
+        reader = csv.DictReader(file)
+        if reader.fieldnames is None:
+            return []
+        missing_fields = set(CUSTOMER_REVIEW_FIELDS).difference(reader.fieldnames)
+        if missing_fields:
+            raise ValueError(
+                f"customer review file is missing columns: {', '.join(sorted(missing_fields))}"
+            )
+        return list(reader)
+
+
+def save_customer_review(
+    text: str,
+    theme: str,
+    sentiment: str,
+    path: str | Path = CUSTOMER_REVIEW_PATH,
+    review_date: date | None = None,
+) -> str:
+    """Append one classified dashboard submission without editing source data."""
+    clean_text = text.strip()
+    if not clean_text:
+        raise ValueError("review text cannot be empty")
+    if theme not in THEMES:
+        raise ValueError(f"theme must be one of {THEMES}")
+    if sentiment not in SENTIMENTS:
+        raise ValueError(f"sentiment must be one of {SENTIMENTS}")
+
+    customer_path = Path(path)
+    customer_path.parent.mkdir(parents=True, exist_ok=True)
+    exists_with_content = customer_path.exists() and customer_path.stat().st_size > 0
+    if exists_with_content:
+        load_customer_reviews(customer_path)
+
+    review_id = f"C-{uuid4().hex[:12]}"
+    record = {
+        "review_id": review_id,
+        "date": (review_date or date.today()).isoformat(),
+        "text": clean_text,
+        "theme": theme,
+        "sentiment": sentiment,
+        "label_source": "Model prediction",
+    }
+    with customer_path.open("a", newline="", encoding="utf-8") as file:
+        writer = csv.DictWriter(file, fieldnames=CUSTOMER_REVIEW_FIELDS)
+        if not exists_with_content:
+            writer.writeheader()
+        writer.writerow(record)
+    return review_id
+
 
 def prepare_review_frame(reviews: list[dict]) -> pd.DataFrame:
     """Create a dashboard frame while retaining original label provenance."""
@@ -16,12 +86,15 @@ def prepare_review_frame(reviews: list[dict]) -> pd.DataFrame:
 
     frame["date"] = pd.to_datetime(frame["date"], errors="coerce")
     frame["text"] = frame["text"].fillna("").astype(str)
-    frame["original_theme"] = frame["theme"].where(frame["theme"].isin(THEMES))
-    frame["original_sentiment"] = frame["sentiment"].where(
-        frame["sentiment"].isin(SENTIMENTS)
-    )
-    frame["theme"] = frame["original_theme"]
-    frame["sentiment"] = frame["original_sentiment"]
+    display_theme = frame["theme"].where(frame["theme"].isin(THEMES))
+    display_sentiment = frame["sentiment"].where(frame["sentiment"].isin(SENTIMENTS))
+    saved_predictions = frame.get(
+        "label_source", pd.Series("", index=frame.index)
+    ).eq("Model prediction")
+    frame["original_theme"] = display_theme.mask(saved_predictions)
+    frame["original_sentiment"] = display_sentiment.mask(saved_predictions)
+    frame["theme"] = display_theme
+    frame["sentiment"] = display_sentiment
     frame["is_original_labelled"] = (
         frame["original_theme"].notna() & frame["original_sentiment"].notna()
     )
@@ -29,7 +102,8 @@ def prepare_review_frame(reviews: list[dict]) -> pd.DataFrame:
     partial_labels = frame["original_theme"].notna() | frame["original_sentiment"].notna()
     frame.loc[partial_labels, "label_source"] = "Partial original labels"
     frame.loc[frame["is_original_labelled"], "label_source"] = "Original"
-    frame["is_predicted"] = False
+    frame.loc[saved_predictions, "label_source"] = "Model prediction"
+    frame["is_predicted"] = saved_predictions
     return frame
 
 

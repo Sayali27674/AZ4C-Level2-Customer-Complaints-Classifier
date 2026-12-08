@@ -13,8 +13,10 @@ from dashboard_data import (
     dashboard_metrics,
     filter_review_frame,
     labelled_review_records,
+    load_customer_reviews,
     monday_week_starts,
     prepare_review_frame,
+    save_customer_review,
 )
 from reviews import (
     SENTIMENTS,
@@ -76,7 +78,7 @@ st.markdown(
 
 @st.cache_data(show_spinner=False)
 def get_review_frame() -> pd.DataFrame:
-    return prepare_review_frame(load_reviews())
+    return prepare_review_frame(load_reviews() + load_customer_reviews())
 
 
 @st.cache_data(show_spinner=False)
@@ -278,6 +280,21 @@ except FileNotFoundError:
     )
     st.stop()
 
+if st.session_state.pop("extend_date_filter_for_saved_review", False):
+    dated_reviews = reviews_frame["date"].dropna()
+    if not dated_reviews.empty:
+        minimum_date = dated_reviews.min().date()
+        maximum_date = dated_reviews.max().date()
+        current_range = st.session_state.get("global_date_range")
+        current_start = (
+            current_range[0]
+            if isinstance(current_range, (tuple, list))
+            and len(current_range) == 2
+            and minimum_date <= current_range[0] <= maximum_date
+            else minimum_date
+        )
+        st.session_state["global_date_range"] = (current_start, maximum_date)
+
 with st.sidebar:
     st.markdown("## ReviewPulse")
     st.caption("Customer Feedback Intelligence Platform")
@@ -314,13 +331,14 @@ with st.sidebar:
     if not dates.empty:
         minimum_date = dates.min().date()
         maximum_date = dates.max().date()
-        selection = st.date_input(
-            "Date range",
-            value=(minimum_date, maximum_date),
-            min_value=minimum_date,
-            max_value=maximum_date,
-            key="global_date_range",
-        )
+        date_input_options = {
+            "min_value": minimum_date,
+            "max_value": maximum_date,
+            "key": "global_date_range",
+        }
+        if "global_date_range" not in st.session_state:
+            date_input_options["value"] = (minimum_date, maximum_date)
+        selection = st.date_input("Date range", **date_input_options)
         if isinstance(selection, (tuple, list)):
             if len(selection) == 2:
                 start_date, end_date = selection
@@ -488,6 +506,51 @@ elif page == "Weekly Trends":
 elif page == "Review Explorer":
     st.title("Review Explorer")
     st.write("Search and inspect reviews, with label provenance visible for each row.")
+    st.subheader("Add a customer review")
+    st.caption(
+        "The existing classifier will predict its theme and sentiment. "
+        "The review is saved locally in `data/customer_reviews.csv`; "
+        "`data/reviews.csv` is left unchanged."
+    )
+    with st.form("add_customer_review", clear_on_submit=True):
+        new_review_text = st.text_area(
+            "Customer review",
+            placeholder="Example: The delivery arrived late and the food was cold.",
+            max_chars=5000,
+        )
+        submit_review = st.form_submit_button("Classify and save review")
+
+    if submit_review:
+        if not new_review_text.strip():
+            st.warning("Enter review text before submitting.")
+        else:
+            prediction = classify([new_review_text.strip()])[0]
+            try:
+                saved_review_id = save_customer_review(
+                    new_review_text,
+                    prediction["theme"],
+                    prediction["sentiment"],
+                )
+            except OSError as error:
+                st.error(f"Could not save this review: {error}")
+            else:
+                st.session_state["last_saved_customer_review"] = {
+                    "review_id": saved_review_id,
+                    "text": new_review_text.strip(),
+                    "theme": prediction["theme"],
+                    "sentiment": prediction["sentiment"],
+                }
+                st.session_state["extend_date_filter_for_saved_review"] = True
+                get_review_frame.clear()
+                st.rerun()
+
+    saved_review = st.session_state.get("last_saved_customer_review")
+    if saved_review:
+        st.success(
+            f"Saved {saved_review['review_id']} — predicted theme: "
+            f"{saved_review['theme']}; sentiment: {saved_review['sentiment']}."
+        )
+
     display_frame = reviews_frame
     if classify_unlabelled:
         missing_mask = display_frame["theme"].isna() | display_frame["sentiment"].isna()

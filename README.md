@@ -44,6 +44,7 @@ categories.
 data/
   generate.py        # creates the challenge dataset
   reviews.csv        # generated locally; ignored by Git
+  customer_reviews.csv # dashboard submissions; generated locally and ignored
 reviews/
   __init__.py        # public exports
   classifier.py      # classification, reports, priorities, phrase exploration
@@ -103,12 +104,13 @@ scikit-learn classifier. Its sidebar navigation provides six views:
 | Pattern Explorer | Repeated phrases and original review evidence for a selected negative theme |
 | Sentiment Analysis | Sentiment distribution, sentiment by theme, and sentiment over time |
 | Weekly Trends | Weekly review volume, labelled sentiment, the existing weekly report, and eligible trend/pattern details |
-| Review Explorer | Searchable review records with theme, sentiment, and date filters |
+| Review Explorer | Add and classify sample reviews; search/filter review records by text, theme, sentiment, and date |
 
-All dashboard figures are calculated from the local dataset. Total review
-volume includes all rows; sentiment and theme summaries use rows with
-original, supported labels. The priorities, weekly report, and pattern views
-call the existing `top_complaint_priorities()`, `weekly_report()`, and
+All dashboard figures are calculated from local CSV data. Total review volume
+includes the generated dataset and saved dashboard submissions; sentiment and
+theme summaries use rows with original, supported labels. The priorities,
+weekly report, and pattern views call the existing
+`top_complaint_priorities()`, `weekly_report()`, and
 `explore_complaint_patterns()` functions rather than reproducing their
 business logic.
 
@@ -119,11 +121,21 @@ CSV, or represent new evaluation results. Weekly trends are shown only when
 the existing report logic considers date coverage sufficient; otherwise they
 are marked unavailable.
 
-For the generated dataset used during implementation, the dashboard data
-checks matched 1,500 total reviews, 600 originally labelled reviews (349
-negative, 129 positive, and 122 neutral), and all 7 observed theme labels.
-The dashboard calculates these counts from the local CSV at runtime; a
-regenerated dataset may produce different values.
+To try a review in the dashboard, open **Review Explorer**, enter the text in
+**Add a customer review**, and select **Classify and save review**. ReviewPulse
+shows the predicted theme and sentiment, then stores the review in
+`data/customer_reviews.csv`. This separate local file is loaded into the
+Review Explorer on subsequent reruns and is ignored by Git. The generated
+`data/reviews.csv` remains unchanged. Dashboard-added predictions are visibly
+marked as model predictions and are not included in original-label evaluation
+metrics.
+
+For the generated dataset used during implementation, before any dashboard
+submissions, the dashboard data checks matched 1,500 reviews, 600 originally
+labelled reviews (349 negative, 129 positive, and 122 neutral), and all 7
+observed theme labels. These figures are calculated from local CSV data at
+runtime; regenerated data or saved sample reviews can change total review
+volume.
 
 ### Launch
 

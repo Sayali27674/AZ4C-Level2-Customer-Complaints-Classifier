@@ -1,4 +1,5 @@
 data/reviews.csv
+data/customer_reviews.csv
 .venv/
 venv/
 __pycache__/
